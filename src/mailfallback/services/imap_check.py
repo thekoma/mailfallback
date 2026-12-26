@@ -2,6 +2,7 @@ import contextlib
 import imaplib
 import ipaddress
 import socket
+import ssl
 
 # 100.64.0.0/10 (RFC 6598 carrier-grade NAT) is NOT covered by
 # ipaddress.is_private, so check it explicitly.
@@ -69,10 +70,14 @@ class _PinnedIMAP4SSL(imaplib.IMAP4_SSL):
 
     def __init__(self, host, port, pinned_ip, timeout):
         self._pinned_ip = pinned_ip
-        super().__init__(host, port, timeout=timeout)
+        # imaplib's own default context does not verify certificates.
+        super().__init__(host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
 
     def _create_socket(self, timeout=None):
-        return socket.create_connection((self._pinned_ip, self.port), timeout)
+        # This replaces IMAP4_SSL's version, so the TLS wrap has to happen here:
+        # a bare socket waits for a greeting the server never sends in clear.
+        sock = socket.create_connection((self._pinned_ip, self.port), timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
 
 
 class _PinnedIMAP4(imaplib.IMAP4):
