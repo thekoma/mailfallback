@@ -1,3 +1,8 @@
+## [2026.12.0] - 2026-12-26
+
+### Fixes
+
+- Start TLS on pinned IMAPS connections and verify the certificate (#313) *(imap)*
 ## [2026.11.0] - 2026-11-12
 
 ### Features
