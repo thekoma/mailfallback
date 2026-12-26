@@ -15,7 +15,7 @@ dependencies = [
     "uvicorn[standard]>=0.34",
     # SQLAlchemy 2.1 defaults postgresql:// URLs to psycopg (v3), breaking
     # existing psycopg2-binary installs; migrating requires a dedicated PR.
-    "sqlalchemy>=2.0,<2.1",
+    "sqlalchemy>=2.1,<2.2",
     "alembic>=1.14",
     "pydantic-settings>=2.7",
     "jinja2>=3.1",
