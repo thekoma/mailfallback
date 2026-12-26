@@ -397,10 +397,10 @@ One row per leaf key in `values.yaml`.
 | `webmail.enabled` | `true` | Deploy Roundcube webmail |
 | `webmail.hostname` | `""` | External hostname of webmail (route + `MAILFALLBACK_WEBMAIL_URL`) |
 | `webmail.image.repository` | `roundcube/roundcubemail` | Roundcube image |
-| `webmail.image.tag` | `1.7.1-apache` | Roundcube image tag |
+| `webmail.image.tag` | `1.7.7-apache` | Roundcube image tag |
 | `tika.enabled` | `true` | Deploy Apache Tika (content search) |
 | `tika.image.repository` | `apache/tika` | Tika image |
-| `tika.image.tag` | `3.3.1.0-full` | Tika image tag |
+| `tika.image.tag` | `3.4.0.0-full` | Tika image tag |
 | `mcp.enabled` | `false` | Expose the MCP server at `/mcp` (`MAILFALLBACK_MCP_ENABLED`) |
 | `mcp.publicUrl` | `""` | Externally-reachable base URL MFB is served at (`MAILFALLBACK_MCP_PUBLIC_URL`); required when `mcp.enabled` |
 | `mcp.dnsRebindingProtection` | `true` | Reject `/mcp` requests with a mismatched Host/Origin (`MAILFALLBACK_MCP_DNS_REBINDING_PROTECTION`); disable only behind a reverse proxy that already validates Host |

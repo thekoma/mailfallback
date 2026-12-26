@@ -196,7 +196,8 @@ def _tika_put(payload: bytes, content_type: str) -> str | None:
             f"{settings.tika_url}/tika/",
             content=payload,
             headers={
-                "Accept": "text/plain",
+                # Tika 3.4+ labels UTF-8 bytes as iso-8859-1 unless UTF-8 is requested
+                "Accept": "text/plain; charset=UTF-8",
                 "Content-Type": content_type or "application/octet-stream",
             },
             timeout=10.0,
