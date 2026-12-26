@@ -289,8 +289,8 @@ against `charts/mailfallback/values.yaml` for the version you install.
 |-----------|-------|------------|
 | MFB app | `ghcr.io/thekoma/mailfallback:<CalVer>` (empty tag = chart `appVersion`) | `image.*` |
 | Dovecot | `dovecot/dovecot:2.4.5` | `dovecot.image.*` |
-| Roundcube | `roundcube/roundcubemail:1.7.2-apache` | `webmail.image.*` |
-| Tika | `apache/tika:3.3.1.0-full` | `tika.image.*` |
+| Roundcube | `roundcube/roundcubemail:1.7.7-apache` | `webmail.image.*` |
+| Tika | `apache/tika:3.4.0.0-full` | `tika.image.*` |
 | Init (wait-config) | `docker.io/library/busybox:1.38` | `initImage.*` |
 
 PostgreSQL is **not** part of the chart — bring your own (see the prerequisites).

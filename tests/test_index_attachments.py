@@ -347,8 +347,40 @@ class TestTikaExtraction:
         call = fake.calls[0]
         assert call["url"] == "http://tika-test:9998/tika/"
         assert call["content"] == b"%PDF-x"
-        assert call["headers"] == {"Accept": "text/plain", "Content-Type": "application/pdf"}
+        assert call["headers"] == {
+            "Accept": "text/plain; charset=UTF-8",
+            "Content-Type": "application/pdf",
+        }
         assert call["timeout"] == 10.0
+
+    def test_tika_put_preserves_utf8_non_ascii_with_real_httpx_response(self, monkeypatch):
+        """Tika 3.4.0 labels UTF-8 bytes as iso-8859-1 unless Accept asks for charset=UTF-8."""
+        sample = "perché €uro 日本"
+        raw_utf8 = sample.encode("utf-8")
+
+        def fake_put(url, *, content=None, headers=None, timeout=None):
+            accept = (headers or {}).get("Accept", "")
+            # Mirror real Tika 3.4.0 (CXF 4.2 / Jetty 12.1): UTF-8 body bytes,
+            # but Content-Type claims iso-8859-1 unless UTF-8 is requested.
+            ct = (
+                "text/plain;charset=utf-8"
+                if "charset=utf-8" in accept.lower()
+                else "text/plain;charset=iso-8859-1"
+            )
+            return httpx.Response(200, content=raw_utf8, headers={"Content-Type": ct})
+
+        monkeypatch.setattr(index_service.httpx, "put", fake_put)
+        assert index_service._tika_put(b"<p>x</p>", "text/html") == sample
+
+        # Compatibility with Tika 3.3.3: bare Content-Type: text/plain (no charset param)
+        monkeypatch.setattr(
+            index_service.httpx,
+            "put",
+            lambda url, *, content=None, headers=None, timeout=None: httpx.Response(
+                200, content=raw_utf8, headers={"Content-Type": "text/plain"}
+            ),
+        )
+        assert index_service._tika_put(b"<p>x</p>", "text/html") == sample
 
     def test_oversized_response_truncated_to_cap(
         self, db_session, default_store, tmp_path, monkeypatch
