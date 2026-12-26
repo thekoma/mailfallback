@@ -161,13 +161,24 @@
             </div>
             <div>
                 <label for="provider">Provider</label>
+                {% set _provider_options = [
+                    ("google", "Google"),
+                    ("microsoft", "Microsoft"),
+                    ("yahoo", "Yahoo"),
+                    ("icloud", "iCloud"),
+                    ("protonmail", "Protonmail"),
+                    ("aruba-pec", "Aruba PEC"),
+                    ("infocert-pec", "Legalmail PEC"),
+                    ("other", "Other"),
+                ] %}
+                {% set _known_values = _provider_options | map(attribute=0) | list %}
                 <select id="provider" name="provider">
-                    <option value="google" {% if account.provider == "google" %}selected{% endif %}>Google</option>
-                    <option value="microsoft" {% if account.provider == "microsoft" %}selected{% endif %}>Microsoft</option>
-                    <option value="yahoo" {% if account.provider == "yahoo" %}selected{% endif %}>Yahoo</option>
-                    <option value="icloud" {% if account.provider == "icloud" %}selected{% endif %}>iCloud</option>
-                    <option value="protonmail" {% if account.provider == "protonmail" %}selected{% endif %}>Protonmail</option>
-                    <option value="other" {% if account.provider == "other" %}selected{% endif %}>Other</option>
+                    {% for value, label in _provider_options %}
+                    <option value="{{ value }}" {% if account.provider == value or (value == "other" and not account.provider) %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                    {% if account.provider and account.provider not in _known_values %}
+                    <option value="{{ account.provider }}" selected>{{ account.provider }}</option>
+                    {% endif %}
                 </select>
             </div>
             {% endif %}
