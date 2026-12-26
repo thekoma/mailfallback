@@ -1,3 +1,9 @@
+## [2026.12.2] - 2026-12-26
+
+### Dependencies
+
+- Consolidate Python security updates, keep MCP refusals readable (#317) *(deps)*
+- Update actions, lucide, roundcube and tika, request UTF-8 from Tika (#318) *(deps)*
 ## [2026.12.1] - 2026-12-26
 
 ### Fixes
