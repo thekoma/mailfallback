@@ -829,6 +829,140 @@ class TestRefusalsAreNotProtocolErrors:
         assert not isinstance(exc.value.__cause__ or exc.value, MCPError)
         assert "No such job" in str(exc.value)
 
+    def test_unexpected_errors_stay_masked(self, server, tool_user, monkeypatch):
+        """Real crashes stay masked by mcp 2.2+: internal text never reaches the client."""
+        from mcp.server.mcpserver.exceptions import UnexpectedToolError
+
+        from mailfallback.services import search_service
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("secret internal db failure")
+
+        monkeypatch.setattr(search_service, "search_messages", boom)
+        _as(monkeypatch, ["mail:read"], tool_user)
+
+        with pytest.raises(UnexpectedToolError) as exc:
+            _call(server, "search_mail", query="invoice")
+        assert "secret internal db failure" not in str(exc.value)
+
+    def test_download_attachment_missing_part_surfaces_refusal(
+        self, server, db_session, default_store, tmp_path, tool_user, monkeypatch
+    ):
+        """HTTPException from extract_attachment_bytes becomes a ToolError, not a crash."""
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+
+        acc, row = _account_with_attachment(db_session, default_store, tmp_path, tool_user)
+        _as(monkeypatch, ["mail:read"], tool_user)
+
+        with pytest.raises(ToolError) as exc:
+            _call(
+                server,
+                "download_attachment",
+                account_id=acc.id,
+                message_id_hash=row.message_id_hash.hex(),
+                part_index=99,
+            )
+        assert not isinstance(exc.value, UnexpectedToolError)
+        assert "Attachment not found" in str(exc.value)
+
+    def test_unknown_and_other_users_mailbox_refused_identically(
+        self, server, db_session, default_store, tmp_path, tool_user, monkeypatch
+    ):
+        """No oracle: unknown account and another user's account return identical text."""
+        other = create_user(
+            db_session, "oracle-other", "otherpass12345", UserRole.user, store_id=default_store.id
+        )
+        acc, row = _indexed_account(db_session, default_store, tmp_path, other, name="oracletheirs")
+        _as(monkeypatch, ["mail:read"], tool_user)
+
+        with pytest.raises(Exception) as unknown_exc:
+            _call(
+                server,
+                "get_message",
+                account_id="not-a-real-account-id",
+                message_id_hash=row.message_id_hash.hex(),
+            )
+        with pytest.raises(Exception) as other_exc:
+            _call(
+                server,
+                "get_message",
+                account_id=acc.id,
+                message_id_hash=row.message_id_hash.hex(),
+            )
+        assert str(unknown_exc.value) == str(other_exc.value)
+        assert "No such mailbox" in str(other_exc.value)
+
+    def test_get_message_not_found_surfaces_refusal(
+        self, server, db_session, default_store, tmp_path, tool_user, monkeypatch
+    ):
+        """Missing message in the caller's mailbox raises ToolError, not a masked crash."""
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+
+        acc, _ = _indexed_account(db_session, default_store, tmp_path, tool_user, name="notfound")
+        _as(monkeypatch, ["mail:read"], tool_user)
+
+        with pytest.raises(ToolError) as exc:
+            _call(server, "get_message", account_id=acc.id, message_id_hash="00" * 20)
+        assert not isinstance(exc.value, UnexpectedToolError)
+        assert "Message not found" in str(exc.value)
+
+    def test_get_attachment_text_over_cap_surfaces_refusal(
+        self, server, db_session, default_store, tmp_path, tool_user, monkeypatch
+    ):
+        """Attachment above TIKA_MAX_PART_BYTES raises ToolError without reading bytes."""
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+
+        from mailfallback.routers import restore
+
+        acc, row = _account_with_attachment(db_session, default_store, tmp_path, tool_user)
+        _as(monkeypatch, ["mail:read"], tool_user)
+        part = _call(server, "search_mail", query="attachment")["results"][0]["attachments"][0][
+            "part_index"
+        ]
+        monkeypatch.setattr(cfg.settings, "tika_enabled", True)
+        monkeypatch.setattr(index_service, "TIKA_MAX_PART_BYTES", 1)
+        monkeypatch.setattr(
+            restore, "extract_attachment_bytes", lambda *a, **k: pytest.fail("must not read bytes")
+        )
+
+        with pytest.raises(ToolError) as exc:
+            _call(
+                server,
+                "get_attachment_text",
+                account_id=acc.id,
+                message_id_hash=row.message_id_hash.hex(),
+                part_index=part,
+            )
+        assert not isinstance(exc.value, UnexpectedToolError)
+        assert "too large to extract text" in str(exc.value)
+
+    def test_get_attachment_text_missing_bytes_surfaces_refusal(
+        self, server, db_session, default_store, tmp_path, tool_user, monkeypatch
+    ):
+        """HTTPException from extract_attachment_bytes in get_attachment_text becomes ToolError."""
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+
+        acc, row = _account_with_attachment(db_session, default_store, tmp_path, tool_user)
+        _as(monkeypatch, ["mail:read"], tool_user)
+        part = _call(server, "search_mail", query="attachment")["results"][0]["attachments"][0][
+            "part_index"
+        ]
+        # Delete the live Maildir message file so extract_attachment_bytes 404s.
+        for name in os.listdir(os.path.join(acc.maildir_path, "cur")):
+            os.remove(os.path.join(acc.maildir_path, "cur", name))
+        monkeypatch.setattr(cfg.settings, "tika_enabled", True)
+
+        with pytest.raises(ToolError) as exc:
+            _call(
+                server,
+                "get_attachment_text",
+                account_id=acc.id,
+                message_id_hash=row.message_id_hash.hex(),
+                part_index=part,
+            )
+        assert not isinstance(exc.value, UnexpectedToolError)
+        assert "Message bytes not found" in str(exc.value)
+
 
 class TestImapCoordsTool:
     """``imap_coords`` had no test anywhere before this fix, even though it

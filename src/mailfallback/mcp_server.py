@@ -22,10 +22,12 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Annotated
 
+from fastapi import HTTPException
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.routes import create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_REQUEST
@@ -111,15 +113,16 @@ def _require_scope(scope: str) -> str:
     Mirrors dependencies.require_scope for the MCP surface. "Not authenticated"
     is the one genuinely protocol-level condition here, so it alone is raised
     as ``MCPError`` — the SDK re-raises that as a top-level JSON-RPC error. A
-    missing scope is a tool-EXECUTION failure, not a malformed request: it is
-    raised as a plain exception so the SDK instead delivers it as an
-    ``is_error`` ``CallToolResult``, the path a model is guaranteed to read.
+    missing scope is a deliberate tool-EXECUTION refusal, not a malformed
+    request or crash: it is raised as ``ToolError`` so the SDK delivers its
+    message in an ``is_error`` ``CallToolResult`` (while masking unexpected
+    exceptions).
     """
     token = get_access_token()
     if token is None:  # pragma: no cover — the middleware refuses first
         raise MCPError(code=INVALID_REQUEST, message="Not authenticated")
     if scope not in token.scopes:
-        raise PermissionError(f"This access token lacks the {scope} scope")
+        raise ToolError(f"This access token lacks the {scope} scope")
     return token.subject
 
 
@@ -153,6 +156,9 @@ def build_mcp_server(settings) -> MCPServer | None:
             # Authentication only; each tool checks its own scope, so a
             # sync-only token must still be able to reach sync_now.
             required_scopes=[],
+            # MFB authenticates opaque AppCredential tokens via MfbTokenVerifier
+            # rather than RFC 8707 resource-bound OAuth JWTs.
+            validate_token_resource=False,
         ),
     )
 
@@ -261,30 +267,28 @@ def _caller(scope: str):
     try:
         user = db.query(User).filter(User.id == user_id).first()
         if user is None:  # pragma: no cover — the token verified moments ago
-            raise LookupError("Caller no longer exists")
+            raise ToolError("Caller no longer exists")
         yield db, user
     finally:
         db.close()
 
 
-class _NoAccess(LookupError):
+class _NoAccess(ToolError):
     """Raised by ``_mcp_account`` when the caller cannot see this account.
 
-    A dedicated subclass rather than a plain ``LookupError``: ``sync_status``
-    below needs to catch exactly this "no access" condition and re-word it,
-    but ``KeyError``/``IndexError`` are ALSO ``LookupError`` subclasses — a
-    bare ``except LookupError`` there would relabel a genuine bug raised
-    inside ``_mcp_account`` (or ``_accessible_account_ids``) as "No such
-    job" instead of surfacing it. Catching this subclass instead means only
-    the condition this class documents gets swallowed.
+    A dedicated ``ToolError`` subclass so ``sync_status`` can catch exactly
+    this "no access" condition and re-word it as "No such job" without
+    swallowing unrelated errors or bugs inside ``_mcp_account``, while other
+    tools let it propagate as an anticipated ``ToolError`` carrying "No such
+    mailbox".
     """
 
 
 def _mcp_account(db: Session, user: User, account_id: str) -> Account:
     """The account, or an error that does not reveal whether it exists.
 
-    A plain exception, not ``MCPError``: this is a tool-execution failure the
-    SDK must deliver as an ``is_error`` result, not a protocol-level error.
+    A ``ToolError``, not ``MCPError``: this is a deliberate tool-execution
+    refusal the SDK must deliver with its message in an ``is_error`` result.
     """
     if account_id not in search_service._accessible_account_ids(db, user):
         raise _NoAccess("No such mailbox")
@@ -299,21 +303,21 @@ def _mcp_hash(value: str) -> bytes:
     try:
         return bytes.fromhex(value)
     except ValueError:
-        raise ValueError("Invalid message_id_hash") from None
+        raise ToolError("Invalid message_id_hash") from None
 
 
 def _attachment_cap_error(
     db: Session, account: Account, msg_hash: bytes, size_bytes: int
-) -> ValueError:
+) -> ToolError:
     """The over-cap error for one attachment: names its folder, points at imap_coords.
 
     Shared by both cap checks in ``download_attachment`` so the wording (and
     the folder lookup) does not drift between the cheap early exit and the
-    authoritative post-extraction one. A plain ``ValueError``, not
-    ``MCPError``: this message's entire purpose is to redirect the calling
-    model to ``imap_coords``, which only happens if it arrives as an
-    ``is_error`` result's text — a top-level JSON-RPC error is not
-    guaranteed to reach the model at all.
+    authoritative post-extraction one. A ``ToolError``, not ``MCPError``: this
+    message's entire purpose is to redirect the calling model to
+    ``imap_coords``, which only happens if it arrives as an ``is_error``
+    result's text — a top-level JSON-RPC error is not guaranteed to reach the
+    model at all.
     """
     msg_row = (
         db.query(MailIndexMessage)
@@ -324,7 +328,7 @@ def _attachment_cap_error(
         .first()
     )
     folder = msg_row.folder_path if msg_row else "unknown"
-    return ValueError(
+    return ToolError(
         f"Attachment too large to return over MCP ({size_bytes} bytes, "
         f"cap is {MCP_ATTACHMENT_MAX_BYTES}). It lives in {folder!r} — "
         "resolve IMAP coordinates with imap_coords and fetch it over IMAP."
@@ -480,7 +484,7 @@ def _register_tools(mcp: MCPServer) -> None:
             account = _mcp_account(db, user, account_id)
             out = preview_service.get_preview(db, account, _mcp_hash(message_id_hash))
             if out is None:
-                raise LookupError("Message not found")
+                raise ToolError("Message not found")
             return MessageOut.model_validate(out)
 
     @mcp.tool(annotations=_READ_ONLY)
@@ -524,9 +528,12 @@ def _register_tools(mcp: MCPServer) -> None:
             ):
                 raise _attachment_cap_error(db, account, msg_hash, att.size_bytes)
 
-            payload, filename, source = restore.extract_attachment_bytes(
-                db, account, msg_hash, part_index
-            )
+            try:
+                payload, filename, source = restore.extract_attachment_bytes(
+                    db, account, msg_hash, part_index
+                )
+            except HTTPException as exc:
+                raise ToolError(str(exc.detail)) from None
             if len(payload) > MCP_ATTACHMENT_MAX_BYTES:
                 raise _attachment_cap_error(db, account, msg_hash, len(payload))
             log_action(
@@ -579,15 +586,20 @@ def _register_tools(mcp: MCPServer) -> None:
                 .first()
             )
             if att is None:
-                raise LookupError("Attachment not found")
+                raise ToolError("Attachment not found")
             text, source = att.content_text, "index"
             if text is None and _settings.tika_enabled:
                 if (
                     att.size_bytes is not None
                     and att.size_bytes > index_service.TIKA_MAX_PART_BYTES
                 ):
-                    raise ValueError("Attachment too large to extract text from")
-                payload, _, _ = restore.extract_attachment_bytes(db, account, msg_hash, part_index)
+                    raise ToolError("Attachment too large to extract text from")
+                try:
+                    payload, _, _ = restore.extract_attachment_bytes(
+                        db, account, msg_hash, part_index
+                    )
+                except HTTPException as exc:
+                    raise ToolError(str(exc.detail)) from None
                 text, source = index_service._tika_put(payload, att.content_type), "extracted"
             return AttachmentTextOut(
                 filename=att.filename,
@@ -632,14 +644,14 @@ def _register_tools(mcp: MCPServer) -> None:
             account = _mcp_account(db, user, account_id)
 
             if account.suspended:
-                raise ValueError("Sync blocked: account is suspended")
+                raise ToolError("Sync blocked: account is suspended")
             if account.migrating:
-                raise ValueError("Sync blocked: account migration in progress")
+                raise ToolError("Sync blocked: account migration in progress")
             for owner in account.owners:
                 if owner.migrating:
-                    raise ValueError("Sync blocked: user migration in progress")
+                    raise ToolError("Sync blocked: user migration in progress")
             if account.sync_paused_until is not None or account.pause_reason is not None:
-                raise ValueError(
+                raise ToolError(
                     f"Sync blocked: paused ({account.pause_reason or 'unknown'}); "
                     "an agent cannot override a self-recovering pause"
                 )
@@ -658,7 +670,7 @@ def _register_tools(mcp: MCPServer) -> None:
                     .first()
                 )
                 if job is None:  # raced to completion between the two queries
-                    raise RuntimeError("Could not queue a sync; retry")
+                    raise ToolError("Could not queue a sync; retry")
             else:
                 # Only the newly-created-job branch submits — an already-running
                 # job must never be resubmitted to the executor.
@@ -699,11 +711,11 @@ def _register_tools(mcp: MCPServer) -> None:
         with _caller(app_credential_service.SCOPE_SYNC_TRIGGER) as (db, user):
             job = sync_service.get_job(db, job_id)
             if job is None:
-                raise LookupError("No such job")
+                raise ToolError("No such job")
             try:
                 account = _mcp_account(db, user, job.account_id)
             except _NoAccess:
-                raise LookupError("No such job") from None
+                raise ToolError("No such job") from None
             return SyncJobOut(
                 job_id=job.id,
                 account_id=account.id,
