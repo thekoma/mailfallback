@@ -224,3 +224,34 @@ def test_the_container_is_reported_as_excluded():
     excluded = excluded_folder_names('* !"Removed from Source" !"Removed from Source/*"')
     assert "Removed from Source" in excluded
     assert "Removed from Source/*" in excluded
+
+
+def test_password_account_never_offers_oauth_mechanisms():
+    """Aruba PEC advertises XOAUTH2 without supporting it: left to choose,
+    mbsync picks it and sends the password as an OAuth token."""
+    config = generate_mbsyncrc(
+        account_name="pec",
+        imap_host="imaps.pec.aruba.it",
+        imap_port=993,
+        username="me@pec.it",
+        auth_type="app_password",
+        maildir_path="/data/pec",
+        password="p",
+    )
+    mechs = next(line for line in config.splitlines() if line.startswith("AuthMechs ")).split()[1:]
+    assert {"PLAIN", "LOGIN"} <= set(mechs)
+    assert not {"*", "XOAUTH2", "OAUTHBEARER"} & set(mechs)
+
+
+def test_password_with_quotes_and_backslashes_is_escaped():
+    """Unescaped quotes break isync's Pass parser and can leak tokens in logs."""
+    config = generate_mbsyncrc(
+        account_name="pec",
+        imap_host="imaps.pec.aruba.it",
+        imap_port=993,
+        username="me@pec.it",
+        auth_type="app_password",
+        maildir_path="/data/pec",
+        password='ab" SECRET\\WORD "ef',
+    )
+    assert 'Pass "ab\\" SECRET\\\\WORD \\"ef"' in config

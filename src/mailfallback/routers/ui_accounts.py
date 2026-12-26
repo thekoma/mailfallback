@@ -20,6 +20,7 @@ from mailfallback.models import (
     SyncJob,
 )
 from mailfallback.routers.ui import (
+    FIXED_HOST_PROVIDERS,
     _get_session_user,
     can_modify_account,
     owned_account_ids,
@@ -385,7 +386,6 @@ async def account_form_submit(request: Request, db: Session = Depends(get_db)):
     except (ValueError, TypeError):
         request.session["flash_error"] = "Invalid IMAP port value"
         return RedirectResponse("/accounts/new", status_code=303)
-    auth_mechs = form.get("auth_mechs", "")
 
     try:
         validate_host_not_internal(imap_host)
@@ -440,15 +440,11 @@ async def account_form_submit(request: Request, db: Session = Depends(get_db)):
     )
     account.tls_type = tls_type
     account.imap_user = email_address
-    extra = {}
-    if auth_mechs:
-        extra["auth_mechs"] = auth_mechs
     domain = (email_address.split("@")[1:] or [""])[0]
     if domain:
         disc = discover_provider(domain)
         if disc and disc.get("patterns"):
-            extra["patterns"] = disc["patterns"]
-    account.extra_config = json.dumps(extra) if extra else None
+            account.extra_config = json.dumps({"patterns": disc["patterns"]})
     db.commit()
     assign_owner(db, account.id, user.id)
     log_action(
@@ -684,8 +680,7 @@ async def account_edit_submit(account_id: str, request: Request, db: Session = D
             request.session["flash_error"] = str(e)
             return RedirectResponse(f"/accounts/{account_id}", status_code=303)
 
-    known_providers = {"google", "microsoft", "yahoo", "icloud", "protonmail"}
-    if account.provider in known_providers:
+    if account.provider in FIXED_HOST_PROVIDERS:
         for key in ("imap_host", "imap_port", "tls_type", "provider"):
             updates.pop(key, None)
     if account.auth_type.value == "oauth2":

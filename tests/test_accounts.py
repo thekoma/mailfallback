@@ -247,3 +247,117 @@ def test_create_account_api_skips_validation_without_credentials(client, db_sess
         },
     )
     assert resp.status_code == 200
+
+
+def test_create_pec_account_api_generates_non_oauth_mbsyncrc(client, db_session, default_store):
+    from mailfallback.models import Account
+    from mailfallback.services.mbsync_config import generate_mbsyncrc
+    from mailfallback.services.provider_discovery import WELL_KNOWN_PROVIDERS
+
+    create_user(db_session, "admin", "pass", UserRole.admin, store_id=default_store.id)
+    _login(client, "admin", "pass")
+    with (
+        patch(
+            "mailfallback.routers.accounts.check_imap_credentials",
+            return_value={"ok": True, "login_ok": True, "login_message": "Login successful"},
+        ),
+        patch(
+            "mailfallback.routers.accounts.discover_provider",
+            side_effect=WELL_KNOWN_PROVIDERS.get,
+        ),
+    ):
+        resp = client.post(
+            "/api/accounts",
+            json={
+                "name": "PEC",
+                "email_address": "me@pec.it",
+                "provider": "aruba-pec",
+                "imap_host": "imaps.pec.aruba.it",
+                "credentials": "goodpass",
+            },
+        )
+    assert resp.status_code == 200
+    account = db_session.get(Account, resp.json()["id"])
+    config = generate_mbsyncrc(
+        account_name=account.name,
+        imap_host=account.imap_host,
+        imap_port=account.imap_port,
+        username=account.imap_user,
+        auth_type=account.auth_type.value,
+        maildir_path=account.maildir_path,
+        tls_type=account.tls_type,
+        password="goodpass",
+        extra_config=account.extra_config,
+    )
+    mechs = next(line for line in config.splitlines() if line.startswith("AuthMechs ")).split()[1:]
+    assert "LOGIN" in mechs
+    assert not {"*", "XOAUTH2", "OAUTHBEARER"} & set(mechs)
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        *sorted(
+            {
+                p["provider"]
+                for p in __import__(
+                    "mailfallback.services.provider_discovery", fromlist=["WELL_KNOWN_PROVIDERS"]
+                ).WELL_KNOWN_PROVIDERS.values()
+            }
+            - {"google", "microsoft", "yahoo", "icloud", "protonmail"}
+        ),
+        "other",
+        "custom-imap",
+    ],
+)
+def test_account_detail_provider_dropdown_preserves_provider(
+    client, db_session, default_store, provider
+):
+    import re
+
+    from mailfallback.models import Account
+    from mailfallback.services.account_service import assign_owner, create_account
+
+    admin = create_user(db_session, "admin", "pass", UserRole.admin, store_id=default_store.id)
+    account = create_account(
+        db_session,
+        name="PEC Box",
+        email_address="me@pec.it",
+        provider=provider,
+        imap_host="imaps.pec.aruba.it",
+        imap_port=993,
+        auth_type="app_password",
+        credentials="goodpass",
+        store=default_store,
+    )
+    assign_owner(db_session, account.id, admin.id)
+    _login(client, "admin", "pass")
+
+    page = client.get(f"/accounts/{account.id}")
+    assert page.status_code == 200
+    select_match = re.search(
+        r'<select id="provider" name="provider">(.*?)</select>',
+        page.text,
+        re.DOTALL,
+    )
+    assert select_match, "provider <select> missing from account detail page"
+    selected = re.findall(r'<option value="([^"]+)"[^>]*\bselected\b', select_match.group(1))
+    assert selected == [provider]
+
+    edit = client.post(
+        f"/accounts/{account.id}/edit",
+        data={
+            "name": "PEC Box Renamed",
+            "email_address": "me@pec.it",
+            "imap_host": "imaps.pec.aruba.it",
+            "imap_port": "993",
+            "tls_type": "IMAPS",
+            "provider": selected[0],
+        },
+        follow_redirects=False,
+    )
+    assert edit.status_code == 303
+    db_session.expire_all()
+    refreshed = db_session.get(Account, account.id)
+    assert refreshed.name == "PEC Box Renamed"
+    assert refreshed.provider == provider

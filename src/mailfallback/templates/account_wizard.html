@@ -126,25 +126,13 @@
                         <input type="number" id="imap_port" name="imap_port" value="993">
                     </div>
                 </div>
-                <div class="grid-2">
-                    <div>
-                        <label for="tls_type">Security</label>
-                        <select id="tls_type" name="tls_type">
-                            <option value="IMAPS" selected>SSL/TLS</option>
-                            <option value="STARTTLS">STARTTLS</option>
-                            <option value="None">None (insecure)</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="auth_mechs_select">Auth mechanism</label>
-                        <select id="auth_mechs_select" data-mirror="#auth_mechs">
-                            <option value="">Auto (recommended)</option>
-                            <option value="PLAIN">PLAIN</option>
-                            <option value="LOGIN">LOGIN</option>
-                            <option value="CRAM-MD5">CRAM-MD5</option>
-                        </select>
-                        <input type="hidden" id="auth_mechs" name="auth_mechs" value="">
-                    </div>
+                <div>
+                    <label for="tls_type">Security</label>
+                    <select id="tls_type" name="tls_type">
+                        <option value="IMAPS" selected>SSL/TLS</option>
+                        <option value="STARTTLS">STARTTLS</option>
+                        <option value="None">None (insecure)</option>
+                    </select>
                 </div>
                 {% if selectable_stores %}
                 <div>

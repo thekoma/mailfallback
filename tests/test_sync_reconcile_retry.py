@@ -1,3 +1,4 @@
+from base64 import b64encode
 from unittest.mock import patch
 
 from test_sync_worker import (
@@ -354,3 +355,42 @@ def test_run_invocations_re_arms_a_stop_that_lands_before_the_new_proc(tmp_path)
 
     assert cmds  # the proc did start
     assert stops == [job_id]  # ...and the re-arm stopped THAT one
+
+
+def test_sasl_payload_never_reaches_the_logs(tmp_path):
+    """mbsync prints the SASL initial response in its error line: base64 of
+    the OAuth token, or of the password. Lines without an initial response
+    must not be corrupted."""
+    job_id = "job-sasl"
+    payload_oauth = b64encode(b"user=me@example.test\x01auth=Bearer x\x01\x01").decode()
+    payload_plain = b64encode(b"\0user\0fake").decode()
+    lines = [
+        f"IMAP command 'AUTHENTICATE XOAUTH2 {payload_oauth}'"
+        " returned an error: [UNAVAILABLE] nope",
+        f"IMAP command 'AUTHENTICATE PLAIN {payload_plain}' returned an error: NO",
+        "IMAP command 'AUTHENTICATE XOAUTH2' returned an error: [UNAVAILABLE] nope",
+        "NO cannot authenticate with upstream server",
+    ]
+    sync_worker._running_logs[job_id] = []
+    log_path = tmp_path / "job.log"
+    try:
+        with (
+            patch(
+                "mailfallback.services.sync_worker.subprocess.Popen",
+                return_value=_proc(lines, code=1),
+            ),
+            log_path.open("w") as log_file,
+        ):
+            sync_worker._run_invocations(job_id, [["mbsync", "a"]], None, log_file)
+        logged = "\n".join(sync_worker._running_logs[job_id])
+    finally:
+        sync_worker._running_logs.pop(job_id, None)
+        sync_worker._running_procs.pop(job_id, None)
+
+    for text in (logged, log_path.read_text()):
+        assert payload_oauth not in text
+        assert payload_plain not in text
+        assert "AUTHENTICATE XOAUTH2 <redacted>' returned an error: [UNAVAILABLE]" in text
+        assert "AUTHENTICATE PLAIN <redacted>' returned an error: NO" in text
+        assert "AUTHENTICATE XOAUTH2' returned an error: [UNAVAILABLE]" in text
+        assert "NO cannot authenticate with upstream server" in text

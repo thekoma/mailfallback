@@ -665,6 +665,19 @@ def _read_until_deadline(job_id: str, stdout, deadline_s: float, on_line) -> Non
         on_line(line.rstrip() if isinstance(line, str) else line.decode(errors="replace").rstrip())
 
 
+# mbsync masks LOGIN credentials in its error lines but prints the SASL initial
+# response as is: base64 of the OAuth token, or of the password itself when a
+# password account ends up on an OAuth mechanism. Mechanism names per RFC 4422
+# are [A-Za-z0-9_-]+, so a line without an initial response (e.g. ending in `'`)
+# is not matched.
+_SASL_RESPONSE_RE = re.compile(r"(\bAUTHENTICATE\s+[A-Za-z0-9_-]+\s+)[A-Za-z0-9+/=]+")
+
+
+def redact_credentials(text: str) -> str:
+    """Drop SASL payloads from an mbsync line before it is stored or shown."""
+    return _SASL_RESPONSE_RE.sub(r"\1<redacted>", text)
+
+
 def _run_invocations(job_id, invocations, account, log_file) -> int:
     """Run each mbsync invocation in order, stopping at the first failure.
 
@@ -707,6 +720,7 @@ def _run_invocations(job_id, invocations, account, log_file) -> int:
             stop_sync_job(job_id)
 
         def _emit(text):
+            text = redact_credentials(text)
             if settings.debug:
                 logger.debug("[mbsync/%s] %s", account.name if account else job_id, text)
             _running_logs[job_id].append(text)

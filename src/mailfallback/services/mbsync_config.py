@@ -8,6 +8,12 @@ def _sanitize_value(value: str) -> str:
     return re.sub(r"[\n\r\x00-\x1f]", "", str(value)).strip()
 
 
+# mbsync's default is every mechanism the server advertises. Some servers offer
+# XOAUTH2 without supporting it (Aruba PEC), and mbsync then sends the password
+# as if it were an OAuth token.
+_NON_OAUTH_MECHS = "SCRAM-SHA-512 SCRAM-SHA-256 SCRAM-SHA-1 DIGEST-MD5 CRAM-MD5 PLAIN LOGIN"
+
+
 def channel_name(account_name: str) -> str:
     """The Channel name generate_mbsyncrc derives from the account name.
 
@@ -91,8 +97,11 @@ def generate_mbsyncrc(
         auth_mechs = extra.get("auth_mechs", "")
         if auth_mechs:
             lines.append(f"AuthMechs {auth_mechs}")
+        elif password:
+            lines.append(f"AuthMechs {_NON_OAUTH_MECHS}")
         if password:
-            lines.append(f'Pass "{password}"')
+            escaped = password.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'Pass "{escaped}"')
 
     if extra.get("timeout"):
         lines.append(f"Timeout {extra['timeout']}")
