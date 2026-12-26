@@ -1,3 +1,8 @@
+## [2026.12.1] - 2026-12-26
+
+### Fixes
+
+- Keep passwords off OAuth mechanisms and out of sync logs, preserve the provider (#315) *(accounts)*
 ## [2026.12.0] - 2026-12-26
 
 ### Fixes
