@@ -542,9 +542,11 @@ def record_snapshot(db: Session, account_id: str, snapshot_id: str) -> int:
         from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
         stmt = sqlite_insert(SnapshotMessage).values(rows).on_conflict_do_nothing()
-    result = db.execute(stmt)
+    # psycopg v3 resets cursor.rowcount to -1 once SQLAlchemy closes the cursor
+    # on a non-UPDATE/DELETE statement unless preserve_rowcount is enabled.
+    result = db.execute(stmt, execution_options={"preserve_rowcount": True})
     db.commit()
-    return result.rowcount or 0
+    return max(result.rowcount or 0, 0)
 
 
 def prune_snapshot(db: Session, snapshot_id: str) -> int:
@@ -664,8 +666,8 @@ def backfill_snapshots(db: Session, account_id: str):
                     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
                     stmt = sqlite_insert(SnapshotMessage).values(rows).on_conflict_do_nothing()
-                result = db.execute(stmt)
-                inserted = result.rowcount or 0
+                result = db.execute(stmt, execution_options={"preserve_rowcount": True})
+                inserted = max(result.rowcount or 0, 0)
                 db.commit()
             if rs:
                 rs.backfill_progress = i + 1
