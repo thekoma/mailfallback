@@ -1,3 +1,8 @@
+## [2026.12.4] - 2026-12-27
+
+### Dependencies
+
+- Upgrade SQLAlchemy to 2.1 with psycopg v3 and common chart to 5.5.1 (#326) *(deps)*
 ## [2026.12.3] - 2026-12-27
 
 ### Dependencies
