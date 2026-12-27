@@ -14,14 +14,6 @@
   "lockFileMaintenance": {
     "enabled": true
   },
-  "packageRules": [
-    {
-      "description": "SQLAlchemy 2.1 defaults postgresql:// URLs to psycopg (v3), which is not installed (app uses psycopg2-binary); keep on <2.1 until migrated",
-      "matchDatasources": ["pypi"],
-      "matchPackageNames": ["sqlalchemy"],
-      "allowedVersions": "<2.1"
-    }
-  ],
   "customManagers": [
     {
       "customType": "regex",
