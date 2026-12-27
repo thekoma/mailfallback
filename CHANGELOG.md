@@ -1,3 +1,8 @@
+## [2026.12.3] - 2026-12-27
+
+### Dependencies
+
+- Update alpinejs, the common chart library and the pages action, hold sqlalchemy 2.1 (#324) *(deps)*
 ## [2026.12.2] - 2026-12-26
 
 ### Dependencies
