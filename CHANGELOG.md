@@ -1,3 +1,8 @@
+## [2026.12.5] - 2026-12-29
+
+### Fixes
+
+- Schedule a backup policy as soon as it is saved (#329) *(backup)*
 ## [2026.12.4] - 2026-12-27
 
 ### Dependencies
