@@ -834,6 +834,10 @@ async def account_backup_configure(
         db.add(backup)
     db.commit()
 
+    from mailfallback.services.scheduler import refresh_scheduler
+
+    refresh_scheduler()
+
     log_action(
         db,
         user=user,
